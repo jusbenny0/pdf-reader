@@ -1,0 +1,47 @@
+on: {push: {branches: ["ci/**"]}}
+permissions: {contents: read}
+jobs:
+  specs:
+    runs-on: ubuntu-latest
+    strategy: {fail-fast: false, matrix: {ruby: ["2.1","2.7","3.1","3.4","4.0"]}}
+    env: {BUNDLE_GEMFILE: "${{ github.workspace }}/Gemfile-legacy"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with: {ruby-version: "${{ matrix.ruby }}"}
+      - run: bundle install
+      - run: bundle exec rspec
+  tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with: {ruby-version: "3.4"}
+      - run: bundle install
+      - run: sudo apt-get update -q && sudo apt-get install -yq poppler-utils mupdf-tools qpdf
+      - run: |
+          f=spec/data/glyph_names_with_suffixes.pdf
+          qpdf --check $f; pdftotext $f - ; mutool draw -F txt $f
+          bundle exec ruby -Ilib -rpdf-reader -e 'p PDF::Reader.new(ARGV[0]).page(1).text' $f
+      - name: compare whole corpus with base
+        if: always()
+        run: |
+          git fetch -q --depth 1 https://github.com/yob/pdf-reader main && git worktree add -q /tmp/base FETCH_HEAD
+          cat > /tmp/dump.rb <<'R'
+          require 'pdf-reader'
+          Dir["spec/data/**/*.pdf"].sort.each { |f|
+            begin
+              r = PDF::Reader.new(f)
+              r.pages.each { |pg| puts f, pg.number, (pg.text rescue $!.class), (pg.runs(merge: false).map(&:inspect) rescue $!.class) }
+            rescue StandardError => e
+              puts f, e.class
+            end
+          }
+          R
+          bundle exec ruby -I/tmp/base/lib /tmp/dump.rb > /tmp/a.txt 2>/dev/null
+          bundle exec ruby -Ilib /tmp/dump.rb > /tmp/b.txt 2>/dev/null
+          wc -l /tmp/a.txt /tmp/b.txt; diff /tmp/a.txt /tmp/b.txt | head -80 || true
+      - run: bundle exec rake quality
+        if: always()
+      - run: bundle exec srb tc --enable-experimental-rbs-comments
+        if: always()
