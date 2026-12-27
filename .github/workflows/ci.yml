@@ -1,4 +1,4 @@
-on: {push: {branches: ["ci/rotated-boxes-v2"]}}
+on: {push: {branches: ["ci/rotated-boxes-merge"]}}
 permissions: {contents: read}
 jobs:
   legacy:
@@ -47,8 +47,36 @@ jobs:
       - run: bundle install
       - name: whole suite with page.rb from main, only the new specs may fail
         run: |
-          curl -sSf https://raw.githubusercontent.com/yob/pdf-reader/78a86dc/lib/pdf/reader/page.rb -o lib/pdf/reader/page.rb
+          curl -sSf https://raw.githubusercontent.com/yob/pdf-reader/b1b3965/lib/pdf/reader/page.rb -o lib/pdf/reader/page.rb
           git diff --stat
           bundle exec rspec > out.txt 2>&1 && exit 1
           grep -E "examples,|^rspec" out.txt
           test "$(grep -c '^rspec' out.txt)" = 7
+  integrity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with: {ruby-version: "3.4"}
+      - run: bundle install
+      - run: bundle exec rake integrity_yaml
+      - run: git diff --stat && git diff --exit-code spec/integrity.yml
+      - run: bundle exec rspec spec/integrity_spec.rb
+        if: always()
+  compare_all_pdfs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with: {ruby-version: "3.4"}
+      - run: bundle install
+      - name: dump every PDF with and without the fix
+        run: |
+          bundle exec ruby -Ilib ci-dump.rb > /tmp/after.txt
+          curl -sSf https://raw.githubusercontent.com/yob/pdf-reader/b1b3965/lib/pdf/reader/page.rb -o lib/pdf/reader/page.rb
+          bundle exec ruby -Ilib ci-dump.rb > /tmp/before.txt
+          wc -l /tmp/before.txt /tmp/after.txt
+          grep -ac NoMethodError /tmp/after.txt || true
+          echo "changed lines per file:"
+          diff -a /tmp/before.txt /tmp/after.txt | grep -a '^[<>]' | awk '{print $2, $3, $4}' | sort | uniq -c
+          grep -a stream-with-indirect-decode-parms /tmp/after.txt
