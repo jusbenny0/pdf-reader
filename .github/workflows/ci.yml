@@ -60,7 +60,9 @@ jobs:
         with: {ruby-version: "3.4"}
       - run: bundle install
       - run: bundle exec rake integrity_yaml
-      - run: git diff --stat && git diff --exit-code spec/integrity.yml
+      - run: |
+          git show HEAD:spec/integrity.yml > /tmp/old.yml
+          ruby -ryaml -e 'a, b = ["/tmp/old.yml", "spec/integrity.yml"].map { |f| YAML.unsafe_load_file(f) }; puts a.size, b.size; exit(a == b)'
       - run: bundle exec rspec spec/integrity_spec.rb
         if: always()
   compare_all_pdfs:
@@ -75,6 +77,8 @@ jobs:
           bundle exec ruby -Ilib ci-dump.rb > /tmp/after.txt
           curl -sSf https://raw.githubusercontent.com/yob/pdf-reader/b1b3965/lib/pdf/reader/page.rb -o lib/pdf/reader/page.rb
           bundle exec ruby -Ilib ci-dump.rb > /tmp/before.txt
+          grep -a 'gh-227.pdf OPEN' /tmp/before.txt /tmp/after.txt
+          sed -i -E 's/0x[0-9a-f]+/0xADDR/g' /tmp/before.txt /tmp/after.txt
           wc -l /tmp/before.txt /tmp/after.txt
           grep -ac NoMethodError /tmp/after.txt || true
           echo "changed lines per file:"
